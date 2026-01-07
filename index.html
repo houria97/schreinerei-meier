@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GPS Tracker für Haustiere</title>
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+    <style>
+        body{font-family:sans-serif;margin:0;background:#eef3ff;color:#333}
+header{background:#4a8cff;color:#fff;text-align:center;padding:25px 10px}
+header img{width:120px;border-radius:50%;border:3px solid white;margin-top:10px}
+main{max-width:900px;margin:20px auto;padding:0 15px}
+.card{background:white;border-radius:14px;padding:20px;box-shadow:0 5px 20px rgba(0,0,0,.08);margin-bottom:20px}
+.controls{display:flex;gap:15px;justify-content:center;flex-wrap:wrap}
+button{padding:12px 22px;border:none;border-radius:10px;font-size:16px;cursor:pointer;background:#4a8cff;color:white}
+button:disabled{background:#bfc8dd;cursor:not-allowed}
+#map{height:420px;width:100%;border-radius:14px;margin-top:15px;display:none}
+.coords{font-weight:bold}
+footer{text-align:center;padding:10px;color:#777}
+    </style>
+</head>
+<body>
+
+    <header>
+<h1>🐾 GPS Tracker für Haustiere</h1>
+<p>Echtzeit-Tracking deines Haustiers</p>
+<h1>🐱</h1>
+</header>
+
+<main>
+
+<div class="card">
+<h2>Hinweise 🐱</h2>
+<ul>
+<li>✔ Auf dem Handy: „Tracking starten“</li>
+<li>✔ Am PC: „Überwachung starten“</li>
+<li>✔ Die Position erscheint auf der Karte</li>
+</ul>
+</div>
+
+<div class="card">
+<div class="controls">
+<button id="senderBtn" onclick="startTracking()">📡 Tracking starten (Handy)</button>
+<button id="monitorBtn" onclick="startMonitoring()">🖥 Überwachung starten (PC)</button>
+</div>
+
+<p id="status">Bitte eine Funktion wählen.</p>
+<p id="locationDisplay"></p>
+
+<div id="map"></div>
+</div>
+
+</main>
+
+<footer>
+Entwickelt mit ❤️ für Haustiere
+</footer>
+
+    
+    
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    
+    <script src="https://www.gstatic.com/firebasejs/8.6.8/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.6.8/firebase-database.js"></script>
+
+    <script>
+        // *** 1. FIREBASE KONFIGURATION (WICHTIG: MIT DEINEN WERTEN ERSETZEN!) ***
+        const firebaseConfig = {
+            apiKey: "AIzaSyDAgLwa_OVNKjcr2CWFqcVz_niNtLvnm4c",
+            authDomain: "dein-projektname.firebaseapp.com", // Ändere dies
+            databaseURL: "https://goolitrack-default-rtdb.europe-west1.firebasedatabase.app", // <DEIN_FIREBASE_DB_URL>
+            projectId: "dein-projektname", // Ändere dies
+            storageBucket: "dein-projektname.appspot.com", // Ändere dies
+            appId: "1:..." // Ändere dies
+        };
+
+        // Starte Firebase
+        if (!firebase.apps.length) {
+            firebase.initializeApp(firebaseConfig);
+        }
+        const database = firebase.database();
+        const locationRef = database.ref('liveLocation/current'); // Der Pfad in der Datenbank
+
+        let map = null;
+        let marker = null;
+        let watchId = null; 
+
+        // ----------------------------------------------------------------------
+        //                       SENDER-FUNKTION (HANDY)
+        // ----------------------------------------------------------------------
+
+        function updateLocationInFirebase(position) {
+            const lat = position.coords.latitude;
+            const lng = position.coords.longitude;
+            const timestamp = new Date().toLocaleString();
+
+            const locationData = {
+                lat: lat,
+                lng: lng,
+                time: timestamp
+            };
+
+            // Daten in die Firebase-Datenbank schreiben
+            locationRef.set(locationData)
+                .then(() => {
+                    document.getElementById('locationDisplay').innerHTML = 
+                        `SENDER: Daten gesendet. Letzte: <span class="coords">${lat.toFixed(6)}°N, ${lng.toFixed(6)}°O</span>`;
+                })
+                .catch(error => {
+                    console.error("Fehler beim Schreiben in Firebase:", error);
+                    document.getElementById('status').textContent = 'Fehler beim Senden der Daten.';
+                });
+        }
+
+        function handleError(error) {
+            let errorMessage = "Unbekannter Fehler beim GPS-Tracking.";
+            if (error.code === error.PERMISSION_DENIED) {
+                errorMessage = "Fehler: Standortzugriff verweigert. Bitte in den Handyeinstellungen erlauben.";
+            } else if (error.code === error.TIMEOUT) {
+                errorMessage = "Fehler: Standortabfrage ist abgelaufen.";
+            }
+            document.getElementById('status').textContent = errorMessage;
+        }
+
+        function startTracking() {
+            if (!("geolocation" in navigator)) {
+                document.getElementById('status').textContent = 'Geolocation nicht unterstützt.';
+                return;
+            }
+            
+            // Deaktiviere den Monitor-Button und blende die Karte aus
+            document.getElementById('monitorBtn').disabled = true;
+            document.getElementById('map').style.display = 'none';
+
+            document.getElementById('status').textContent = 'Tracking gestartet... Bitte erlaube den Standortzugriff.';
+            
+            // Regelmäßige Standortaktualisierung (wichtig für Tracking)
+            watchId = navigator.geolocation.watchPosition(
+                updateLocationInFirebase, 
+                handleError, 
+                {
+                    enableHighAccuracy: true,
+                    maximumAge: 5000, // Max. 5 Sekunden alte Daten
+                    timeout: 10000 
+                }
+            );
+
+            // Button zu Stopp-Button ändern (optional)
+            document.getElementById('senderBtn').textContent = 'Tracking beenden';
+            document.getElementById('senderBtn').onclick = stopTracking;
+        }
+
+        function stopTracking() {
+            if (watchId !== null) {
+                navigator.geolocation.clearWatch(watchId);
+                watchId = null;
+            }
+            document.getElementById('status').textContent = 'Tracking beendet.';
+            document.getElementById('senderBtn').textContent = 'Tracking starten (SENDER)';
+            document.getElementById('senderBtn').onclick = startTracking;
+            document.getElementById('monitorBtn').disabled = false;
+        }
+
+
+        // ----------------------------------------------------------------------
+        //                       MONITOR-FUNKTION (PC)
+        // ----------------------------------------------------------------------
+
+        function initMap(initialCoords = [51.5, 10.5]) { // Standard-Zoom auf Deutschland/Mitteleuropa
+            if (map === null) {
+                document.getElementById('map').style.display = 'block';
+                map = L.map('map').setView(initialCoords, 6); 
+
+                L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                    maxZoom: 19,
+                    attribution: '© OpenStreetMap'
+                }).addTo(map);
+
+                marker = L.marker(initialCoords).addTo(map)
+                    .bindPopup('Warte auf Standort...');
+            }
+        }
+
+        function startMonitoring() {
+            // Deaktiviere den Sender-Button
+            document.getElementById('senderBtn').disabled = true;
+            document.getElementById('status').textContent = 'Überwachung gestartet. Warte auf Handy-Daten...';
+
+            initMap(); // Karte initialisieren
+
+            // Firebase: Beobachten, ob sich die Daten im Pfad 'liveLocation/current' ändern
+            locationRef.on('value', (snapshot) => {
+                const data = snapshot.val();
+                if (data && data.lat && data.lng) {
+                    const coords = [data.lat, data.lng];
+
+                    document.getElementById('locationDisplay').innerHTML = 
+                        `MONITOR: Letzter Standort empfangen: <span class="coords">${data.lat.toFixed(6)}°N, ${data.lng.toFixed(6)}°O</span> (um ${data.time})`;
+
+                    // Marker und Karte aktualisieren
+                    map.setView(coords, 15);
+                    marker.setLatLng(coords).setPopupContent(`Standort: ${data.lat.toFixed(4)}, ${data.lng.toFixed(4)}<br>Uhrzeit: ${data.time}`).openPopup();
+                }
+            }, (error) => {
+                console.error("Fehler beim Lesen aus Firebase:", error);
+                document.getElementById('status').textContent = 'Fehler beim Lesen der Standortdaten aus der Datenbank.';
+            });
+            
+            document.getElementById('monitorBtn').textContent = 'Überwachung läuft...';
+            document.getElementById('monitorBtn').disabled = true;
+        }
+    </script>
+
+</body>
+</html>
